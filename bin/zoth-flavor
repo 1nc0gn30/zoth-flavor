@@ -392,6 +392,30 @@ def remove_shell_hook() -> None:
         env_file.unlink()
 
 
+def _xfce_wallpaper_props() -> list[str]:
+    props: set[str] = set()
+    props_res = run_cmd(["xfconf-query", "-c", "xfce4-desktop", "-l"])
+    if props_res.returncode == 0:
+        for p in props_res.stdout.splitlines():
+            if p.endswith("/last-image"):
+                props.add(p)
+    # Also discover live XRandR output names (Kali XFCE 4.20 / QEMU Virtual-1 / bare-metal DP/HDMI)
+    if shutil.which("xrandr"):
+        xr = run_cmd(["xrandr", "--query"])
+        if xr.returncode == 0:
+            for line in xr.stdout.splitlines():
+                if " connected" in line:
+                    mon = line.split()[0]
+                    for ws in range(4):
+                        props.add(f"/backdrop/screen0/monitor{mon}/workspace{ws}/last-image")
+    if not props:
+        props.update({
+            "/backdrop/screen0/monitorVirtual-1/workspace0/last-image",
+            "/backdrop/screen0/monitor0/workspace0/last-image",
+        })
+    return sorted(props)
+
+
 def apply_desktop_theme(
     de: str,
     reality_key: str,
@@ -414,16 +438,13 @@ def apply_desktop_theme(
         _xfconf_set("xsettings", "/Gtk/EnableAnimations", "false" if reduced_motion else "true", "bool")
         _xfconf_set("xfwm4", "/general/theme", r["wm_theme"])
 
-        # Apply wallpaper to all existing xfce4-desktop monitors/workspaces
-        props_res = run_cmd(["xfconf-query", "-c", "xfce4-desktop", "-l"])
-        wp_props = [p for p in props_res.stdout.splitlines() if p.endswith("/last-image")] if props_res.returncode == 0 else []
-        if not wp_props:
-            wp_props = [
-                "/backdrop/screen0/monitorVirtual-1/workspace0/last-image",
-                "/backdrop/screen0/monitor0/workspace0/last-image",
-            ]
-        for p in wp_props:
+        # Apply wallpaper to all existing & live-connected xfce4-desktop monitors/workspaces
+        for p in _xfce_wallpaper_props():
             _xfconf_set("xfce4-desktop", p, wp)
+            style_prop = p.rsplit("/", 1)[0] + "/image-style"
+            _xfconf_set("xfce4-desktop", style_prop, "5", "int")
+        if shutil.which("xfdesktop"):
+            run_cmd(["xfdesktop", "--reload"])
         # Style xfce4-terminal cleanly
         term_cfg = Path.home() / ".config/xfce4/terminal/terminalrc"
         term_cfg.parent.mkdir(parents=True, exist_ok=True)
