@@ -268,6 +268,24 @@ def snapshot_backup(de: str) -> dict[str, Any]:
         if kdeglobals.exists():
             snap["kde"]["kdeglobals_backup"] = str(STATE_DIR / "kdeglobals.bak")
             shutil.copy2(kdeglobals, STATE_DIR / "kdeglobals.bak")
+            for line in kdeglobals.read_text(errors="ignore").splitlines():
+                if line.startswith("ColorScheme="):
+                    snap["kde"]["color_scheme"] = line.split("=", 1)[1].strip()
+        kcminputrc = Path.home() / ".config/kcminputrc"
+        if kcminputrc.exists():
+            for line in kcminputrc.read_text(errors="ignore").splitlines():
+                if line.startswith("cursorTheme="):
+                    snap["kde"]["cursor_theme"] = line.split("=", 1)[1].strip()
+                elif line.startswith("cursorSize="):
+                    snap["kde"]["cursor_size"] = line.split("=", 1)[1].strip()
+        applets = Path.home() / ".config/plasma-org.kde.plasma.desktop-appletsrc"
+        if applets.exists():
+            for line in applets.read_text(errors="ignore").splitlines():
+                if line.startswith("Image="):
+                    img = line.split("=", 1)[1].strip().removeprefix("file://")
+                    if img:
+                        snap["kde"]["wallpaper"] = img
+                        break
 
     BACKUP_FILE.write_text(json.dumps(snap, indent=2) + "\n")
     return snap
@@ -488,11 +506,21 @@ def restore_desktop_backup() -> list[str]:
                 schema, k = key.split(":", 1)
                 _gsettings_set(schema, k, str(val))
             restored.append("gnome")
-        if snap.get("kde", {}).get("kdeglobals_backup"):
-            bak = Path(snap["kde"]["kdeglobals_backup"])
+        kde_snap = snap.get("kde", {})
+        if kde_snap.get("kdeglobals_backup"):
+            bak = Path(kde_snap["kdeglobals_backup"])
             if bak.exists():
                 shutil.copy2(bak, Path.home() / ".config/kdeglobals")
-                restored.append("kde-plasma")
+            if kde_snap.get("color_scheme") and shutil.which("plasma-apply-colorscheme"):
+                run_cmd(["plasma-apply-colorscheme", kde_snap["color_scheme"]])
+            if kde_snap.get("cursor_theme") and shutil.which("plasma-apply-cursortheme"):
+                cmd = ["plasma-apply-cursortheme", kde_snap["cursor_theme"]]
+                if kde_snap.get("cursor_size"):
+                    cmd += ["--size", str(kde_snap["cursor_size"])]
+                run_cmd(cmd)
+            if kde_snap.get("wallpaper") and shutil.which("plasma-apply-wallpaperimage"):
+                run_cmd(["plasma-apply-wallpaperimage", kde_snap["wallpaper"]])
+            restored.append("kde-plasma")
     remove_user_gtk_override()
     remove_shell_hook()
     restored.append("gtk-overrides & shell-hooks")
@@ -539,7 +567,9 @@ def save_state(state: dict[str, Any]) -> None:
 
 def notify_user(title: str, body: str) -> None:
     if shutil.which("notify-send") and (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
-        run_cmd(["notify-send", "-i", "zoth-studio", title, body])
+        icon_path = resolve_asset("icons", "Zoth-Hermetic", "128x128", "apps", "zoth-studio.png")
+        icon_arg = str(icon_path) if icon_path.exists() else "zoth-studio"
+        run_cmd(["notify-send", "-i", icon_arg, title, body])
 
 
 def cmd_enable(args: argparse.Namespace) -> int:
