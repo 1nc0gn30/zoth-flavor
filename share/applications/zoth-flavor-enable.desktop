@@ -1,0 +1,12 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Zoth Flavor Enable (Obsidian Gold)
+GenericName=Apply ZothOS Flavor
+Comment=Apply ZothOS Obsidian Gold theme, icons, gold cursors, wallpaper, and accessibility presets
+Exec=/usr/bin/zoth-flavor enable --notify
+Icon=zoth-control-center
+Terminal=false
+Categories=Settings;DesktopSettings;Accessibility;X-ZothOS;
+Keywords=zoth;theme;flavor;accessibility;kali;parrot;
+StartupNotify=true

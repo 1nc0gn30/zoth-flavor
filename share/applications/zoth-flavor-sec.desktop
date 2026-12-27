@@ -1,0 +1,12 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Zoth Security Arsenal (CLI)
+GenericName=Kali & Parrot Security Matrix
+Comment=Audit installed Kali 2026.4 and Parrot security tools or launch the interactive arsenal shell
+Exec=/usr/bin/zoth-sec interactive
+Icon=zoth-sec
+Terminal=true
+Categories=System;Security;X-ZothOS;
+Keywords=zoth;security;kali;parrot;pentest;arsenal;
+StartupNotify=true

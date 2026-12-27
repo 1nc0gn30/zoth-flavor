@@ -1,0 +1,807 @@
+#!/usr/bin/env python3
+"""zoth-flavor: Reversible ZothOS desktop flavor, accessibility, and Zoth Studio overlay
+for Kali Linux (XFCE/KDE/GNOME) and Parrot OS (MATE/KDE/XFCE).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import platform
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+VERSION = "1.0.0"
+
+DATA_ROOT = Path(os.environ.get("ZOTH_FLAVOR_DATA", "/usr/share/zoth-flavor"))
+if not DATA_ROOT.exists():
+    # Allow running directly from source checkout during dev/testing
+    _local = Path(__file__).resolve().parent.parent / "share"
+    if _local.exists():
+        DATA_ROOT = _local
+
+STATE_DIR = Path(os.environ.get("XDG_STATE_HOME", str(Path.home() / ".local/state"))) / "zoth-flavor"
+CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config"))) / "zoth-flavor"
+BACKUP_FILE = STATE_DIR / "backup.json"
+STATE_FILE = STATE_DIR / "state.json"
+
+REALITIES: dict[str, dict[str, str]] = {
+    "gold": {
+        "label": "Azoth Obsidian Gold",
+        "gtk_theme": "Zoth-Azoth-Gold",
+        "wm_theme": "Zoth-Azoth-Gold",
+        "kde_scheme": "ZothObsidianGold",
+        "icon_theme": "Zoth-Hermetic",
+        "cursor_theme": "Zoth-Gold-Cursors",
+        "wallpaper": "zoth-obsidian-gold.jpg",
+        "accent": "#ffd700",
+        "bg": "#0c0904",
+        "fg": "#fef9c3",
+    },
+    "alchemical": {
+        "label": "Alchemical Sanctum",
+        "gtk_theme": "Zoth-Azoth-Gold",
+        "wm_theme": "Zoth-Azoth-Gold",
+        "kde_scheme": "ZothObsidianGold",
+        "icon_theme": "Zoth-Hermetic",
+        "cursor_theme": "Zoth-Gold-Cursors",
+        "wallpaper": "zoth-alchemical-gold.jpg",
+        "accent": "#f59e0b",
+        "bg": "#0c0904",
+        "fg": "#fef9c3",
+    },
+    "matrix": {
+        "label": "Hermetic Matrix",
+        "gtk_theme": "Zoth-Hermetic-Matrix",
+        "wm_theme": "Zoth-Hermetic-Matrix",
+        "kde_scheme": "ZothObsidianGold",
+        "icon_theme": "Zoth-Hermetic",
+        "cursor_theme": "Zoth-Gold-Cursors",
+        "wallpaper": "zoth-hermetic-matrix.jpg",
+        "accent": "#10b981",
+        "bg": "#060d0a",
+        "fg": "#d1fae5",
+    },
+    "ghost": {
+        "label": "Ghost NullAI",
+        "gtk_theme": "Zoth-Ghost-NullAI",
+        "wm_theme": "Zoth-Ghost-NullAI",
+        "kde_scheme": "ZothObsidianGold",
+        "icon_theme": "Zoth-Hermetic",
+        "cursor_theme": "Zoth-Gold-Cursors",
+        "wallpaper": "zoth-ghost-nullai.jpg",
+        "accent": "#38bdf8",
+        "bg": "#060910",
+        "fg": "#e2e8f0",
+    },
+}
+
+KALI_2026_4_TOOLS = [
+    {"id": "cryptolyzer", "bin": "cryptolyze", "pkg": "python3-cryptolyzer", "desc": "Cryptographic protocol & config analyzer (TLS/SSL/SSH/DNSSEC)"},
+    {"id": "koi", "bin": "koi", "pkg": "koi", "desc": "Multi-session reverse shell handler with PTY upgrade & optional MCP"},
+    {"id": "rekono", "bin": "rekono", "pkg": "rekono", "desc": "Automated attack surface discovery platform"},
+    {"id": "scrappy", "bin": "scrappy", "pkg": "scrappy", "desc": "Targeted wordlist generator from PDF documents"},
+    {"id": "zeditor", "bin": "zeditor", "pkg": "zeditor", "desc": "Zed Rust GPU-accelerated multiplayer code editor"},
+]
+
+CORE_SEC_TOOLS = [
+    "nmap", "masscan", "rustscan", "amass", "nuclei", "ffuf", "gobuster",
+    "sqlmap", "nikto", "burpsuite", "zaproxy", "caido", "wireshark", "tshark",
+    "bettercap", "john", "hashcat", "hydra", "aircrack-ng", "radare2", "ghidra",
+    "gdb", "binwalk", "metasploit-framework", "msfconsole", "tor", "proxychains4",
+]
+
+SHELL_MARKER_START = "# >>> zoth-flavor >>>"
+SHELL_MARKER_END = "# <<< zoth-flavor <<<"
+
+
+def run_cmd(cmd: list[str], check: bool = False) -> subprocess.CompletedProcess[str]:
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, check=check, timeout=15)
+    except FileNotFoundError:
+        return subprocess.CompletedProcess(cmd, 127, "", f"command not found: {cmd[0]}")
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(cmd, 124, "", "timeout")
+
+
+def detect_distro() -> dict[str, str]:
+    info = {"id": "linux", "name": platform.system(), "version": "", "pretty": platform.platform()}
+    os_release = Path("/etc/os-release")
+    if os_release.exists():
+        data: dict[str, str] = {}
+        for line in os_release.read_text(errors="ignore").splitlines():
+            if "=" in line and not line.startswith("#"):
+                k, v = line.split("=", 1)
+                data[k.strip()] = v.strip().strip('"')
+        info["id"] = data.get("ID", "linux").lower()
+        info["name"] = data.get("NAME", "Linux")
+        info["version"] = data.get("VERSION_ID", data.get("VERSION", ""))
+        info["pretty"] = data.get("PRETTY_NAME", info["name"])
+    return info
+
+
+def detect_desktop() -> str:
+    env_de = (os.environ.get("XDG_CURRENT_DESKTOP") or os.environ.get("DESKTOP_SESSION") or "").lower()
+    if "xfce" in env_de:
+        return "xfce"
+    if "mate" in env_de:
+        return "mate"
+    if "kde" in env_de or "plasma" in env_de:
+        return "kde"
+    if "gnome" in env_de:
+        return "gnome"
+    # Fallback to running session processes
+    ps = run_cmd(["ps", "-eo", "comm"]).stdout.lower()
+    for proc, de in [
+        ("xfce4-session", "xfce"),
+        ("mate-session", "mate"),
+        ("plasmashell", "kde"),
+        ("gnome-shell", "gnome"),
+    ]:
+        if proc in ps:
+            return de
+    # Fallback to installed desktop query tools
+    if shutil.which("xfconf-query"):
+        return "xfce"
+    if shutil.which("mate-session"):
+        return "mate"
+    if shutil.which("kwriteconfig6") or shutil.which("kwriteconfig5"):
+        return "kde"
+    return "generic"
+
+
+def resolve_asset(*parts: str) -> Path:
+    candidates = [
+        Path("/usr/share", *parts),
+        DATA_ROOT.joinpath(*parts),
+        Path(__file__).resolve().parent.parent / "share" / Path(*parts),
+    ]
+    for c in candidates:
+        if c.exists():
+            return c
+    return candidates[0]
+
+
+def get_wallpaper_path(reality_key: str) -> Path:
+    fname = REALITIES[reality_key]["wallpaper"]
+    for cand in [
+        Path("/usr/share/backgrounds/zoth-flavor") / fname,
+        DATA_ROOT / "backgrounds" / fname,
+    ]:
+        if cand.exists():
+            return cand
+    return Path("/usr/share/backgrounds/zoth-flavor") / fname
+
+
+def _xfconf_get(channel: str, prop: str) -> str | None:
+    res = run_cmd(["xfconf-query", "-c", channel, "-p", prop])
+    return res.stdout.strip() if res.returncode == 0 else None
+
+
+def _xfconf_set(channel: str, prop: str, value: str, ptype: str = "string") -> bool:
+    res = run_cmd(["xfconf-query", "-c", channel, "-p", prop, "-n", "-t", ptype, "-s", value])
+    return res.returncode == 0
+
+
+def _gsettings_get(schema: str, key: str) -> str | None:
+    res = run_cmd(["gsettings", "get", schema, key])
+    return res.stdout.strip().strip("'") if res.returncode == 0 else None
+
+
+def _gsettings_set(schema: str, key: str, value: str) -> bool:
+    res = run_cmd(["gsettings", "set", schema, key, value])
+    return res.returncode == 0
+
+
+def snapshot_backup(de: str) -> dict[str, Any]:
+    if BACKUP_FILE.exists():
+        try:
+            return json.loads(BACKUP_FILE.read_text())
+        except Exception:
+            pass
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    snap: dict[str, Any] = {
+        "captured_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "desktop": de,
+        "xfce": {},
+        "mate": {},
+        "gnome": {},
+        "kde": {},
+    }
+    if de == "xfce" and shutil.which("xfconf-query"):
+        for ch, prop in [
+            ("xsettings", "/Net/ThemeName"),
+            ("xsettings", "/Net/IconThemeName"),
+            ("xsettings", "/Gtk/CursorThemeName"),
+            ("xsettings", "/Gtk/CursorThemeSize"),
+            ("xsettings", "/Xft/DPI"),
+            ("xsettings", "/Gtk/EnableAnimations"),
+            ("xfwm4", "/general/theme"),
+        ]:
+            val = _xfconf_get(ch, prop)
+            if val is not None:
+                snap["xfce"][f"{ch}:{prop}"] = val
+        # Capture all existing xfce4-desktop last-image properties
+        props_res = run_cmd(["xfconf-query", "-c", "xfce4-desktop", "-l"])
+        if props_res.returncode == 0:
+            for p in props_res.stdout.splitlines():
+                if p.endswith("/last-image"):
+                    val = _xfconf_get("xfce4-desktop", p)
+                    if val is not None:
+                        snap["xfce"][f"xfce4-desktop:{p}"] = val
+    elif de == "mate" and shutil.which("gsettings"):
+        for schema, key in [
+            ("org.mate.interface", "gtk-theme"),
+            ("org.mate.interface", "icon-theme"),
+            ("org.mate.interface", "enable-animations"),
+            ("org.mate.Marco.general", "theme"),
+            ("org.mate.peripherals-mouse", "cursor-theme"),
+            ("org.mate.peripherals-mouse", "cursor-size"),
+            ("org.mate.background", "picture-filename"),
+            ("org.mate.font-rendering", "dpi"),
+        ]:
+            val = _gsettings_get(schema, key)
+            if val is not None:
+                snap["mate"][f"{schema}:{key}"] = val
+    elif de == "gnome" and shutil.which("gsettings"):
+        for schema, key in [
+            ("org.gnome.desktop.interface", "gtk-theme"),
+            ("org.gnome.desktop.interface", "icon-theme"),
+            ("org.gnome.desktop.interface", "cursor-theme"),
+            ("org.gnome.desktop.interface", "cursor-size"),
+            ("org.gnome.desktop.interface", "color-scheme"),
+            ("org.gnome.desktop.interface", "text-scaling-factor"),
+            ("org.gnome.desktop.interface", "enable-animations"),
+            ("org.gnome.desktop.background", "picture-uri"),
+            ("org.gnome.desktop.background", "picture-uri-dark"),
+        ]:
+            val = _gsettings_get(schema, key)
+            if val is not None:
+                snap["gnome"][f"{schema}:{key}"] = val
+    elif de == "kde":
+        kdeglobals = Path.home() / ".config/kdeglobals"
+        if kdeglobals.exists():
+            snap["kde"]["kdeglobals_backup"] = str(STATE_DIR / "kdeglobals.bak")
+            shutil.copy2(kdeglobals, STATE_DIR / "kdeglobals.bak")
+
+    BACKUP_FILE.write_text(json.dumps(snap, indent=2) + "\n")
+    return snap
+
+
+def write_user_gtk_override(reality: dict[str, str], high_contrast: bool, reduced_motion: bool) -> None:
+    accent = "#ffe066" if high_contrast else reality["accent"]
+    bg = "#05070a" if high_contrast else reality["bg"]
+    fg = "#fffdf7" if high_contrast else reality["fg"]
+    focus_w = "3px" if high_contrast else "2px"
+    anim_css = "* { transition-duration: 0ms !important; animation-duration: 0ms !important; }" if reduced_motion else ""
+
+    css = f"""/* Managed by zoth-flavor — remove with 'zoth-flavor disable' */
+{SHELL_MARKER_START}
+*:focus-visible, button:focus, entry:focus {{
+    outline: {focus_w} solid {accent};
+    outline-offset: 1px;
+}}
+.xfce4-panel, .mate-panel-menu-bar, #PanelApplet {{
+    background-color: {bg};
+    color: {fg};
+    border-bottom: 1px solid {accent};
+}}
+tooltip, .tooltip {{
+    background-color: {bg};
+    color: {accent};
+    border: 1px solid {accent};
+}}
+{anim_css}
+{SHELL_MARKER_END}
+"""
+    for ver in ("gtk-3.0", "gtk-4.0"):
+        d = Path.home() / ".config" / ver
+        d.mkdir(parents=True, exist_ok=True)
+        target = d / "gtk.css"
+        existing = target.read_text(errors="ignore") if target.exists() else ""
+        cleaned = strip_marked_block(existing)
+        target.write_text((cleaned.rstrip() + "\n\n" if cleaned.strip() else "") + css)
+
+
+def remove_user_gtk_override() -> None:
+    for ver in ("gtk-3.0", "gtk-4.0"):
+        target = Path.home() / ".config" / ver / "gtk.css"
+        if target.exists():
+            cleaned = strip_marked_block(target.read_text(errors="ignore"))
+            target.write_text(cleaned)
+
+
+def strip_marked_block(text: str) -> str:
+    out: list[str] = []
+    skip = False
+    for line in text.splitlines(keepends=True):
+        if SHELL_MARKER_START in line:
+            skip = True
+            continue
+        if SHELL_MARKER_END in line:
+            skip = False
+            continue
+        if not skip:
+            out.append(line)
+    return "".join(out)
+
+
+def install_shell_hook(screen_reader: bool, high_contrast: bool) -> None:
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    src_snippet = Path("/usr/share/zoth-flavor/shell/zoth-flavor.sh")
+    if not src_snippet.exists():
+        src_snippet = DATA_ROOT / "shell/zoth-flavor.sh"
+
+    a11y_env = CONFIG_DIR / "env.sh"
+    env_lines = [
+        "# Managed by zoth-flavor",
+        f"export ZOTH_FLAVOR_ACTIVE=1",
+        f"export ZOTH_FLAVOR_HIGH_CONTRAST={'1' if high_contrast else '0'}",
+    ]
+    if screen_reader:
+        env_lines += [
+            "export GTK_MODULES=gail:atk-bridge",
+            "export QT_ACCESSIBILITY=1",
+            "export ACCESSIBILITY_ENABLED=1",
+        ]
+    a11y_env.write_text("\n".join(env_lines) + "\n")
+
+    hook_block = (
+        f"{SHELL_MARKER_START}\n"
+        f"[ -f \"{a11y_env}\" ] && . \"{a11y_env}\"\n"
+        f"[ -f \"{src_snippet}\" ] && . \"{src_snippet}\"\n"
+        f"{SHELL_MARKER_END}\n"
+    )
+    for rc in (Path.home() / ".bashrc", Path.home() / ".zshrc"):
+        if rc.exists() or rc.name == ".bashrc":
+            existing = rc.read_text(errors="ignore") if rc.exists() else ""
+            cleaned = strip_marked_block(existing)
+            rc.write_text((cleaned.rstrip() + "\n\n" if cleaned.strip() else "") + hook_block)
+
+
+def remove_shell_hook() -> None:
+    for rc in (Path.home() / ".bashrc", Path.home() / ".zshrc"):
+        if rc.exists():
+            cleaned = strip_marked_block(rc.read_text(errors="ignore"))
+            rc.write_text(cleaned)
+    env_file = CONFIG_DIR / "env.sh"
+    if env_file.exists():
+        env_file.unlink()
+
+
+def apply_desktop_theme(
+    de: str,
+    reality_key: str,
+    cursor_size: int,
+    scale: float,
+    high_contrast: bool,
+    reduced_motion: bool,
+) -> list[str]:
+    r = REALITIES[reality_key]
+    wp = str(get_wallpaper_path(reality_key))
+    dpi = int(round(96 * scale))
+    applied: list[str] = []
+
+    if de == "xfce" and shutil.which("xfconf-query"):
+        _xfconf_set("xsettings", "/Net/ThemeName", r["gtk_theme"])
+        _xfconf_set("xsettings", "/Net/IconThemeName", r["icon_theme"])
+        _xfconf_set("xsettings", "/Gtk/CursorThemeName", r["cursor_theme"])
+        _xfconf_set("xsettings", "/Gtk/CursorThemeSize", str(cursor_size), "int")
+        _xfconf_set("xsettings", "/Xft/DPI", str(dpi), "int")
+        _xfconf_set("xsettings", "/Gtk/EnableAnimations", "false" if reduced_motion else "true", "bool")
+        _xfconf_set("xfwm4", "/general/theme", r["wm_theme"])
+
+        # Apply wallpaper to all existing xfce4-desktop monitors/workspaces
+        props_res = run_cmd(["xfconf-query", "-c", "xfce4-desktop", "-l"])
+        wp_props = [p for p in props_res.stdout.splitlines() if p.endswith("/last-image")] if props_res.returncode == 0 else []
+        if not wp_props:
+            wp_props = [
+                "/backdrop/screen0/monitorVirtual-1/workspace0/last-image",
+                "/backdrop/screen0/monitor0/workspace0/last-image",
+            ]
+        for p in wp_props:
+            _xfconf_set("xfce4-desktop", p, wp)
+        # Style xfce4-terminal cleanly
+        term_cfg = Path.home() / ".config/xfce4/terminal/terminalrc"
+        term_cfg.parent.mkdir(parents=True, exist_ok=True)
+        term_lines = [
+            "[Configuration]",
+            f"ColorBackground={r['bg']}",
+            f"ColorForeground={r['fg']}",
+            f"ColorCursor={r['accent']}",
+            "ColorUseTheme=FALSE",
+            "BackgroundMode=TERMINAL_BACKGROUND_TRANSPARENT",
+            "BackgroundDarkness=0.92",
+            "FontName=JetBrains Mono 11" if scale <= 1.05 else f"FontName=JetBrains Mono {int(round(11 * scale))}",
+        ]
+        term_cfg.write_text("\n".join(term_lines) + "\n")
+        applied.append("xfce4 (xsettings, xfwm4, xfce4-desktop, xfce4-terminal)")
+
+    elif de == "mate" and shutil.which("gsettings"):
+        _gsettings_set("org.mate.interface", "gtk-theme", r["gtk_theme"])
+        _gsettings_set("org.mate.interface", "icon-theme", r["icon_theme"])
+        _gsettings_set("org.mate.interface", "enable-animations", "false" if reduced_motion else "true")
+        _gsettings_set("org.mate.Marco.general", "theme", r["wm_theme"])
+        _gsettings_set("org.mate.peripherals-mouse", "cursor-theme", r["cursor_theme"])
+        _gsettings_set("org.mate.peripherals-mouse", "cursor-size", str(cursor_size))
+        _gsettings_set("org.mate.background", "picture-filename", wp)
+        _gsettings_set("org.mate.font-rendering", "dpi", str(float(dpi)))
+        # Configure MATE terminal default profile obsidian-gold palette
+        _gsettings_set("org.mate.terminal.profile:/org/mate/terminal/profiles/default/", "use-theme-colors", "false")
+        _gsettings_set("org.mate.terminal.profile:/org/mate/terminal/profiles/default/", "background-color", r["bg"])
+        _gsettings_set("org.mate.terminal.profile:/org/mate/terminal/profiles/default/", "foreground-color", r["fg"])
+        applied.append("mate (marco, interface, peripherals-mouse, background, mate-terminal)")
+
+    elif de == "kde":
+        if shutil.which("plasma-apply-colorscheme"):
+            run_cmd(["plasma-apply-colorscheme", r["kde_scheme"]])
+        if shutil.which("plasma-apply-cursortheme"):
+            run_cmd(["plasma-apply-cursortheme", r["cursor_theme"], "--size", str(cursor_size)])
+        if shutil.which("plasma-apply-wallpaperimage"):
+            run_cmd(["plasma-apply-wallpaperimage", wp])
+        kw = shutil.which("kwriteconfig6") or shutil.which("kwriteconfig5")
+        if kw:
+            run_cmd([kw, "--file", "kdeglobals", "--group", "Icons", "--key", "Theme", r["icon_theme"]])
+            run_cmd([kw, "--file", "kcminputrc", "--group", "Mouse", "--key", "cursorTheme", r["cursor_theme"]])
+            run_cmd([kw, "--file", "kcminputrc", "--group", "Mouse", "--key", "cursorSize", str(cursor_size)])
+        applied.append("kde-plasma (color-scheme, icons, cursors, wallpaper)")
+
+    elif de == "gnome" and shutil.which("gsettings"):
+        _gsettings_set("org.gnome.desktop.interface", "color-scheme", "prefer-dark")
+        _gsettings_set("org.gnome.desktop.interface", "gtk-theme", r["gtk_theme"])
+        _gsettings_set("org.gnome.desktop.interface", "icon-theme", r["icon_theme"])
+        _gsettings_set("org.gnome.desktop.interface", "cursor-theme", r["cursor_theme"])
+        _gsettings_set("org.gnome.desktop.interface", "cursor-size", str(cursor_size))
+        _gsettings_set("org.gnome.desktop.interface", "text-scaling-factor", str(scale))
+        _gsettings_set("org.gnome.desktop.interface", "enable-animations", "false" if reduced_motion else "true")
+        _gsettings_set("org.gnome.desktop.background", "picture-uri", f"file://{wp}")
+        _gsettings_set("org.gnome.desktop.background", "picture-uri-dark", f"file://{wp}")
+        applied.append("gnome (interface, background)")
+
+    write_user_gtk_override(r, high_contrast, reduced_motion)
+    applied.append("gtk-3.0/gtk-4.0 focus & panel overrides")
+    return applied
+
+
+def restore_desktop_backup() -> list[str]:
+    restored: list[str] = []
+    if BACKUP_FILE.exists():
+        snap = json.loads(BACKUP_FILE.read_text())
+        if snap.get("xfce") and shutil.which("xfconf-query"):
+            for key, val in snap["xfce"].items():
+                ch, prop = key.split(":", 1)
+                ptype = "int" if prop.endswith(("Size", "DPI")) else ("bool" if prop.endswith("Animations") else "string")
+                _xfconf_set(ch, prop, str(val), ptype)
+            restored.append("xfce4")
+        if snap.get("mate") and shutil.which("gsettings"):
+            for key, val in snap["mate"].items():
+                schema, k = key.split(":", 1)
+                _gsettings_set(schema, k, str(val))
+            restored.append("mate")
+        if snap.get("gnome") and shutil.which("gsettings"):
+            for key, val in snap["gnome"].items():
+                schema, k = key.split(":", 1)
+                _gsettings_set(schema, k, str(val))
+            restored.append("gnome")
+        if snap.get("kde", {}).get("kdeglobals_backup"):
+            bak = Path(snap["kde"]["kdeglobals_backup"])
+            if bak.exists():
+                shutil.copy2(bak, Path.home() / ".config/kdeglobals")
+                restored.append("kde-plasma")
+    remove_user_gtk_override()
+    remove_shell_hook()
+    restored.append("gtk-overrides & shell-hooks")
+    return restored
+
+
+def audit_arsenal() -> dict[str, Any]:
+    kali_2026_4 = []
+    for item in KALI_2026_4_TOOLS:
+        found = shutil.which(item["bin"]) or shutil.which(item["id"])
+        kali_2026_4.append({**item, "installed": bool(found), "path": found or ""})
+    core_installed = [t for t in CORE_SEC_TOOLS if shutil.which(t)]
+    return {
+        "kali_2026_4": kali_2026_4,
+        "kali_2026_4_installed": sum(1 for x in kali_2026_4 if x["installed"]),
+        "kali_2026_4_total": len(kali_2026_4),
+        "core_installed": core_installed,
+        "core_installed_count": len(core_installed),
+        "core_total": len(CORE_SEC_TOOLS),
+    }
+
+
+def load_state() -> dict[str, Any]:
+    if STATE_FILE.exists():
+        try:
+            return json.loads(STATE_FILE.read_text())
+        except Exception:
+            pass
+    return {
+        "enabled": False,
+        "reality": "gold",
+        "cursor_size": 32,
+        "scale": 1.0,
+        "high_contrast": False,
+        "reduced_motion": False,
+        "screen_reader": False,
+    }
+
+
+def save_state(state: dict[str, Any]) -> None:
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    STATE_FILE.write_text(json.dumps(state, indent=2) + "\n")
+
+
+def notify_user(title: str, body: str) -> None:
+    if shutil.which("notify-send") and (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        run_cmd(["notify-send", "-i", "zoth-studio", title, body])
+
+
+def cmd_enable(args: argparse.Namespace) -> int:
+    distro = detect_distro()
+    de = detect_desktop()
+    snapshot_backup(de)
+
+    state = load_state()
+    reality = args.reality or state.get("reality", "gold")
+    cursor_size = args.cursor_size if args.cursor_size is not None else state.get("cursor_size", 32)
+    scale = args.scale if args.scale is not None else state.get("scale", 1.0)
+    high_contrast = bool(args.high_contrast or state.get("high_contrast", False))
+    reduced_motion = bool(args.reduced_motion or state.get("reduced_motion", False))
+    screen_reader = bool(args.screen_reader or state.get("screen_reader", False))
+
+    applied = apply_desktop_theme(de, reality, cursor_size, scale, high_contrast, reduced_motion)
+    if not args.no_shell:
+        install_shell_hook(screen_reader, high_contrast)
+        applied.append("shell-prompt & aliases (~/.bashrc)")
+
+    state.update({
+        "enabled": True,
+        "reality": reality,
+        "cursor_size": cursor_size,
+        "scale": scale,
+        "high_contrast": high_contrast,
+        "reduced_motion": reduced_motion,
+        "screen_reader": screen_reader,
+        "distro": distro["id"],
+        "desktop": de,
+        "updated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    })
+    save_state(state)
+
+    if args.notify:
+        notify_user("Zoth Flavor Enabled", f"{REALITIES[reality]['label']} active on {distro['name']} ({de}).")
+
+    if args.json:
+        print(json.dumps({"ok": True, "action": "enable", "applied": applied, "state": state}, indent=2))
+    else:
+        print(f"[+] Zoth Flavor enabled: {REALITIES[reality]['label']} on {distro['pretty']} ({de})")
+        print(f"    Applied: {', '.join(applied)}")
+        print(f"    Accessibility: cursor={cursor_size}px scale={scale}x high_contrast={high_contrast} reduced_motion={reduced_motion}")
+        print("    Tip: Run 'zoth-studio --open' for Zoth Studio tools, or 'zoth-flavor disable' to restore defaults.")
+    return 0
+
+
+def cmd_disable(args: argparse.Namespace) -> int:
+    restored = restore_desktop_backup()
+    state = load_state()
+    state["enabled"] = False
+    state["updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    save_state(state)
+    if args.notify:
+        notify_user("Zoth Flavor Disabled", "Restored stock desktop settings cleanly.")
+    if args.json:
+        print(json.dumps({"ok": True, "action": "disable", "restored": restored, "state": state}, indent=2))
+    else:
+        print(f"[+] Zoth Flavor disabled. Restored: {', '.join(restored)}")
+    return 0
+
+
+def cmd_status(args: argparse.Namespace) -> int:
+    distro = detect_distro()
+    de = detect_desktop()
+    state = load_state()
+    arsenal = audit_arsenal()
+    payload = {
+        "version": VERSION,
+        "distro": distro,
+        "desktop": de,
+        "state": state,
+        "backup_present": BACKUP_FILE.exists(),
+        "arsenal": arsenal,
+        "studio_local_url": "http://127.0.0.1:3840",
+        "studio_full_installed": (Path.home() / ".local/share/zoth-flavor/zoth-studio-v2/dist/index.html").exists()
+        or Path("/opt/zoth-studio/dist/index.html").exists(),
+    }
+    if args.json:
+        print(json.dumps(payload, indent=2))
+    else:
+        status_txt = "ACTIVE" if state.get("enabled") else "INACTIVE"
+        print(f"Zoth Flavor v{VERSION} [{status_txt}]")
+        print(f"  Host OS      : {distro['pretty']} ({distro['id']})")
+        print(f"  Desktop      : {de}")
+        print(f"  Reality      : {state.get('reality')} ({REALITIES.get(state.get('reality', 'gold'), {}).get('label', '')})")
+        print(f"  Accessibility: cursor={state.get('cursor_size')}px scale={state.get('scale')}x high_contrast={state.get('high_contrast')} reduced_motion={state.get('reduced_motion')}")
+        print(f"  Backup       : {'present' if BACKUP_FILE.exists() else 'not yet captured'}")
+        print(f"  Kali 2026.4  : {arsenal['kali_2026_4_installed']}/{arsenal['kali_2026_4_total']} new tools installed")
+        print(f"  Core Arsenal : {arsenal['core_installed_count']}/{arsenal['core_total']} detected")
+        print(f"  Zoth Studio  : {payload['studio_local_url']} (run 'zoth-studio --open')")
+    return 0
+
+
+def cmd_doctor(args: argparse.Namespace) -> int:
+    checks: list[dict[str, Any]] = []
+    for name, path in [
+        ("Theme Zoth-Azoth-Gold", resolve_asset("themes", "Zoth-Azoth-Gold", "gtk-3.0", "gtk.css")),
+        ("Theme Zoth-Hermetic-Matrix", resolve_asset("themes", "Zoth-Hermetic-Matrix", "gtk-3.0", "gtk.css")),
+        ("Theme Zoth-Ghost-NullAI", resolve_asset("themes", "Zoth-Ghost-NullAI", "gtk-3.0", "gtk.css")),
+        ("Icons Zoth-Hermetic", resolve_asset("icons", "Zoth-Hermetic", "index.theme")),
+        ("Cursors Zoth-Gold-Cursors", resolve_asset("icons", "Zoth-Gold-Cursors", "index.theme")),
+        ("Wallpaper Obsidian Gold", get_wallpaper_path("gold")),
+        ("KDE Color Scheme", resolve_asset("color-schemes", "ZothObsidianGold.colors")),
+        ("Zoth Studio Bridge", Path("/usr/share/zoth-flavor/studio/server.py") if Path("/usr/share/zoth-flavor/studio/server.py").exists() else DATA_ROOT / "studio/server.py"),
+    ]:
+        checks.append({"check": name, "ok": path.exists(), "path": str(path)})
+    all_ok = all(c["ok"] for c in checks)
+    if args.json:
+        print(json.dumps({"ok": all_ok, "desktop": detect_desktop(), "distro": detect_distro(), "checks": checks}, indent=2))
+    else:
+        for c in checks:
+            tag = "PASS" if c["ok"] else "FAIL"
+            print(f"  [{tag}] {c['check']}: {c['path']}")
+        print(f"\nDoctor: {'ALL CHECKS PASSED' if all_ok else 'ISSUES DETECTED'}")
+    return 0 if all_ok else 1
+
+
+def cmd_mode(args: argparse.Namespace) -> int:
+    ns = argparse.Namespace(
+        reality=args.reality,
+        cursor_size=None,
+        scale=None,
+        high_contrast=False,
+        reduced_motion=False,
+        screen_reader=False,
+        no_shell=True,
+        notify=args.notify,
+        json=args.json,
+    )
+    return cmd_enable(ns)
+
+
+def cmd_accessibility(args: argparse.Namespace) -> int:
+    state = load_state()
+    if args.cursor_size is not None:
+        state["cursor_size"] = args.cursor_size
+    if args.scale is not None:
+        state["scale"] = args.scale
+    if args.high_contrast is not None:
+        state["high_contrast"] = args.high_contrast == "on"
+    if args.reduced_motion is not None:
+        state["reduced_motion"] = args.reduced_motion == "on"
+    if args.screen_reader is not None:
+        state["screen_reader"] = args.screen_reader == "on"
+    save_state(state)
+    ns = argparse.Namespace(
+        reality=state.get("reality", "gold"),
+        cursor_size=state["cursor_size"],
+        scale=state["scale"],
+        high_contrast=state["high_contrast"],
+        reduced_motion=state["reduced_motion"],
+        screen_reader=state["screen_reader"],
+        no_shell=False,
+        notify=args.notify,
+        json=args.json,
+    )
+    return cmd_enable(ns)
+
+
+def cmd_sync_studio(args: argparse.Namespace) -> int:
+    target = Path.home() / ".local/share/zoth-flavor/zoth-studio-v2"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if not shutil.which("git"):
+        print("[-] git is required for 'zoth-flavor sync-studio'.", file=sys.stderr)
+        return 1
+    repo_url = "https://github.com/1nc0gn30/zoth-studio-v2.git"
+    if (target / ".git").exists():
+        print(f"[*] Updating Zoth Studio v2 in {target}...")
+        rc = subprocess.call(["git", "-C", str(target), "pull", "--ff-only"])
+    else:
+        print(f"[*] Cloning Zoth Studio v2 from {repo_url} into {target}...")
+        rc = subprocess.call(["git", "clone", "--depth", "1", repo_url, str(target)])
+    if rc != 0:
+        return rc
+    if shutil.which("npm") and not args.no_build:
+        print("[*] Installing dependencies & building Zoth Studio v2...")
+        rc = subprocess.call(["npm", "install"], cwd=str(target))
+        if rc == 0:
+            rc = subprocess.call(["npm", "run", "build"], cwd=str(target))
+    print(f"[+] Zoth Studio sync finished (exit={rc}). Launch with 'zoth-studio --open'.")
+    return rc
+
+
+def cmd_arsenal(args: argparse.Namespace) -> int:
+    data = audit_arsenal()
+    if args.json:
+        print(json.dumps(data, indent=2))
+    else:
+        print("=== Kali Linux 2026.4 New Tools (5) ===")
+        for t in data["kali_2026_4"]:
+            st = "INSTALLED" if t["installed"] else f"apt: {t['pkg']}"
+            print(f"  {t['id']:<14} [{st:<24}] {t['desc']}")
+        print(f"\nCore Security Arsenal Detected: {data['core_installed_count']}/{data['core_total']}")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="zoth-flavor",
+        description="Reversible ZothOS desktop flavor, accessibility, and Zoth Studio overlay for Kali Linux & Parrot OS.",
+    )
+    p.add_argument("--version", action="version", version=f"zoth-flavor {VERSION}")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    pe = sub.add_parser("enable", help="Apply ZothOS flavor, theme, icons, gold cursors, wallpaper & accessibility")
+    pe.add_argument("--reality", choices=sorted(REALITIES.keys()), default=None)
+    pe.add_argument("--cursor-size", type=int, choices=[24, 32, 48], default=None)
+    pe.add_argument("--scale", type=float, default=None)
+    pe.add_argument("--high-contrast", action="store_true")
+    pe.add_argument("--reduced-motion", action="store_true")
+    pe.add_argument("--screen-reader", action="store_true")
+    pe.add_argument("--no-shell", action="store_true")
+    pe.add_argument("--notify", action="store_true")
+    pe.add_argument("--json", action="store_true")
+    pe.set_defaults(func=cmd_enable)
+
+    pd = sub.add_parser("disable", help="Cleanly restore original Kali Linux or Parrot OS desktop & shell defaults")
+    pd.add_argument("--notify", action="store_true")
+    pd.add_argument("--json", action="store_true")
+    pd.set_defaults(func=cmd_disable)
+
+    pm = sub.add_parser("mode", help="Switch active ZothOS reality (gold, alchemical, matrix, ghost)")
+    pm.add_argument("reality", choices=sorted(REALITIES.keys()))
+    pm.add_argument("--notify", action="store_true")
+    pm.add_argument("--json", action="store_true")
+    pm.set_defaults(func=cmd_mode)
+
+    pa = sub.add_parser("accessibility", help="Configure cursor size, UI scaling, high-contrast, reduced-motion, screen-reader")
+    pa.add_argument("--cursor-size", type=int, choices=[24, 32, 48], default=None)
+    pa.add_argument("--scale", type=float, default=None)
+    pa.add_argument("--high-contrast", choices=["on", "off"], default=None)
+    pa.add_argument("--reduced-motion", choices=["on", "off"], default=None)
+    pa.add_argument("--screen-reader", choices=["on", "off"], default=None)
+    pa.add_argument("--notify", action="store_true")
+    pa.add_argument("--json", action="store_true")
+    pa.set_defaults(func=cmd_accessibility)
+
+    ps = sub.add_parser("status", help="Show current Zoth Flavor, OS, desktop, accessibility, and arsenal status")
+    ps.add_argument("--json", action="store_true")
+    ps.set_defaults(func=cmd_status)
+
+    pdoc = sub.add_parser("doctor", help="Verify installed Zoth Flavor assets and runtime health")
+    pdoc.add_argument("--json", action="store_true")
+    pdoc.set_defaults(func=cmd_doctor)
+
+    pars = sub.add_parser("arsenal", help="Audit Kali 2026.4 new tools and core security arsenal")
+    pars.add_argument("--json", action="store_true")
+    pars.set_defaults(func=cmd_arsenal)
+
+    psync = sub.add_parser("sync-studio", help="Clone and build the full Zoth Studio v2 web workbench locally (user-invoked)")
+    psync.add_argument("--no-build", action="store_true")
+    psync.set_defaults(func=cmd_sync_studio)
+
+    return p
+
+
+def main() -> int:
+    parser = build_parser()
+    args = parser.parse_args()
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

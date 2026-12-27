@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# zoth-studio: Launch the local Zoth Studio Workstation bridge (127.0.0.1:3840)
+# or full Zoth Studio v2 if synced via 'zoth-flavor sync-studio'.
+set -euo pipefail
+
+PORT="${ZOTH_STUDIO_PORT:-3840}"
+OPEN_BROWSER=0
+DAEMON=0
+STOP_ONLY=0
+STATUS_ONLY=0
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --open) OPEN_BROWSER=1; shift ;;
+        --daemon) DAEMON=1; shift ;;
+        --stop) STOP_ONLY=1; shift ;;
+        --status) STATUS_ONLY=1; shift ;;
+        --port) PORT="${2:-3840}"; shift 2 ;;
+        -h|--help)
+            cat <<'EOF'
+Usage: zoth-studio [--open] [--daemon] [--port PORT] [--status] [--stop]
+Launches the local Zoth Studio Workstation & Flavor Control Hub (100% free, zero paywalls).
+EOF
+            exit 0
+            ;;
+        *) shift ;;
+    esac
+done
+
+PID_FILE="${XDG_STATE_HOME:-$HOME/.local/state}/zoth-flavor/studio.pid"
+mkdir -p "$(dirname "$PID_FILE")"
+
+if [[ "$STOP_ONLY" -eq 1 ]]; then
+    if [[ -f "$PID_FILE" ]] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then
+        kill "$(cat "$PID_FILE")" && rm -f "$PID_FILE"
+        echo "[+] Stopped Zoth Studio Workstation."
+    else
+        echo "[i] Zoth Studio Workstation is not running."
+    fi
+    exit 0
+fi
+
+if [[ "$STATUS_ONLY" -eq 1 ]]; then
+    if curl -fsS "http://127.0.0.1:${PORT}/health" 2>/dev/null; then
+        echo ""
+        exit 0
+    else
+        echo '{"status":"stopped","port":'"$PORT"'}'
+        exit 1
+    fi
+fi
+
+SERVER_PY="/usr/share/zoth-flavor/studio/server.py"
+if [[ ! -f "$SERVER_PY" ]]; then
+    SERVER_PY="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/share/studio/server.py"
+fi
+
+if ! curl -fsS "http://127.0.0.1:${PORT}/health" >/dev/null 2>&1; then
+    if [[ "$DAEMON" -eq 1 || "$OPEN_BROWSER" -eq 1 ]]; then
+        nohup python3 "$SERVER_PY" --port "$PORT" >/tmp/zoth-studio-flavor.log 2>&1 &
+        echo $! > "$PID_FILE"
+        for _ in 1 2 3 4 5 6 7 8 9 10; do
+            curl -fsS "http://127.0.0.1:${PORT}/health" >/dev/null 2>&1 && break
+            sleep 0.25
+        done
+    else
+        exec python3 "$SERVER_PY" --port "$PORT"
+    fi
+fi
+
+URL="http://127.0.0.1:${PORT}"
+echo "[+] Zoth Studio Workstation live at ${URL}"
+if [[ "$OPEN_BROWSER" -eq 1 ]]; then
+    if command -v xdg-open >/dev/null 2>&1 && [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]]; then
+        nohup xdg-open "$URL" >/dev/null 2>&1 &
+    fi
+fi

@@ -1,0 +1,16 @@
+bin/zoth-flavor usr/bin/
+bin/zoth-studio usr/bin/
+bin/zoth-sec usr/bin/
+bin/zoth-fastfetch usr/bin/
+share/backgrounds/* usr/share/backgrounds/zoth-flavor/
+share/icons/Zoth-Hermetic/* usr/share/icons/Zoth-Hermetic/
+share/icons/Zoth-Gold-Cursors/* usr/share/icons/Zoth-Gold-Cursors/
+share/themes/Zoth-Azoth-Gold/* usr/share/themes/Zoth-Azoth-Gold/
+share/themes/Zoth-Hermetic-Matrix/* usr/share/themes/Zoth-Hermetic-Matrix/
+share/themes/Zoth-Ghost-NullAI/* usr/share/themes/Zoth-Ghost-NullAI/
+share/color-schemes/* usr/share/color-schemes/
+share/applications/*.desktop usr/share/applications/
+share/desktop-directories/*.directory usr/share/desktop-directories/
+share/menus/zothos.menu etc/xdg/menus/applications-merged/
+share/shell/zoth-flavor.sh usr/share/zoth-flavor/shell/
+share/studio/* usr/share/zoth-flavor/studio/

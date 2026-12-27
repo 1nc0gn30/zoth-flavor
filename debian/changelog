@@ -1,0 +1,14 @@
+zoth-flavor (1.0.0-1) unstable; urgency=medium
+
+  * Initial release of zoth-flavor reversible ZothOS & Zoth Studio plugin
+    for Kali Linux (XFCE/KDE/GNOME) and Parrot OS (MATE/KDE/XFCE).
+  * Includes Zoth-Azoth-Gold, Zoth-Hermetic-Matrix, and Zoth-Ghost-NullAI
+    GTK3/GTK4/XFWM4 themes, ZothObsidianGold KDE color scheme, Zoth-Hermetic
+    icon theme, Zoth-Gold-Cursors Xcursor suite, and 4 wallpapers.
+  * Includes accessibility controls (24/32/48px cursors, DPI scale, high
+    contrast focus outlines, reduced motion, AT-SPI flags) and atomic backup
+    and restore ('zoth-flavor enable' / 'zoth-flavor disable').
+  * Includes local loopback Zoth Studio Workstation (:3840) and Kali 2026.4
+    5-tool arsenal audit (cryptolyzer, koi, rekono, scrappy, zeditor).
+
+ -- Neal Frazier <neal@nullai.tech>  Sat, 26 Dec 2026 22:00:00 -0500

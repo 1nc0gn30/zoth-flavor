@@ -1,0 +1,9 @@
+.pytest_cache/
+__pycache__/
+*.pyc
+debian/.debhelper/
+debian/zoth-flavor/
+debian/debhelper-build-stamp
+debian/files
+debian/*.substvars
+apt-repo/

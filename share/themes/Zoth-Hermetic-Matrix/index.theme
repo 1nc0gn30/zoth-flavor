@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=X-GNOME-Metatheme
+Name=Zoth-Hermetic-Matrix
+Comment=ZothOS Alchemical Dark Theme for Kali Linux & Parrot OS
+Encoding=UTF-8
+
+[X-GNOME-Metatheme]
+GtkTheme=Zoth-Hermetic-Matrix
+MetacityTheme=Zoth-Hermetic-Matrix
+IconTheme=Zoth-Hermetic
+CursorTheme=Zoth-Gold-Cursors
+ButtonLayout=menu:minimize,maximize,close

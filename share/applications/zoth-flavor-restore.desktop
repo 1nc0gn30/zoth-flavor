@@ -1,0 +1,12 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Zoth Flavor Restore Defaults
+GenericName=Restore Stock OS Desktop
+Comment=Cleanly revert to original Kali Linux or Parrot OS desktop theme, wallpaper, and shell settings
+Exec=/usr/bin/zoth-flavor disable --notify
+Icon=edit-undo
+Terminal=false
+Categories=Settings;DesktopSettings;X-ZothOS;
+Keywords=zoth;restore;revert;undercover;kali;parrot;
+StartupNotify=true

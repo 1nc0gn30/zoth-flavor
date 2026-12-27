@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=X-GNOME-Metatheme
+Name=Zoth-Ghost-NullAI
+Comment=ZothOS Alchemical Dark Theme for Kali Linux & Parrot OS
+Encoding=UTF-8
+
+[X-GNOME-Metatheme]
+GtkTheme=Zoth-Ghost-NullAI
+MetacityTheme=Zoth-Ghost-NullAI
+IconTheme=Zoth-Hermetic
+CursorTheme=Zoth-Gold-Cursors
+ButtonLayout=menu:minimize,maximize,close

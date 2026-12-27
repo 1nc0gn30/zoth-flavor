@@ -1,0 +1,12 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Zoth Studio Workstation
+GenericName=Zoth Studio Local Hub
+Comment=Launch the local Zoth Studio workstation, Kali/Parrot arsenal scanner, and Zoth Flavor controls
+Exec=/usr/bin/zoth-studio --open
+Icon=zoth-studio
+Terminal=false
+Categories=Development;Security;Utility;X-ZothOS;
+Keywords=zoth;studio;kali;parrot;security;ai;tools;
+StartupNotify=true
