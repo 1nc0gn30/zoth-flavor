@@ -1,0 +1,8 @@
+Origin: Neal Frazier Tech (Zoth Flavor)
+Label: Zoth Flavor APT Repository
+Suite: stable
+Codename: stable
+Date: Sun, 27 Dec 2026 03:35:30 +0000
+Architectures: amd64 all
+Components: main
+Description: Official APT repository for zoth-flavor (Kali Linux & Parrot OS)

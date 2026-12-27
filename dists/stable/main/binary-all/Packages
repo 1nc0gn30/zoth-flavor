@@ -1,0 +1,27 @@
+Package: zoth-flavor
+Version: 1.0.0-1
+Architecture: all
+Maintainer: Neal Frazier <neal@nullai.tech>
+Installed-Size: 22004
+Depends: python3 (>= 3.10), curl
+Recommends: xdg-utils, libnotify-bin
+Suggests: git, nodejs, npm
+Filename: pool/main/zoth-flavor_1.0.0-1_all.deb
+Size: 4975600
+MD5sum: 83605295a6f6d68b4bdc430232f9521f
+SHA1: 7c3bf2f5548b9076a5f8fce4e4f808ce2cdfaf7c
+SHA256: cde4ee27133b46662bbbb8636cc3abe293b4f240d7b89528899bf898c36f6929
+Section: misc
+Priority: optional
+Homepage: https://github.com/1nc0gn30/zoth-flavor
+Description: Reversible ZothOS desktop flavor, accessibility, and Zoth Studio plugin
+ Zoth Flavor brings the ZothOS Obsidian-Gold visual identity, accessibility
+ presets (high-visibility gold cursors, UI scaling, high-contrast focus rings,
+ reduced motion, AT-SPI environment support), security arsenal audit tools,
+ and the offline-capable Zoth Studio local workstation onto Kali Linux
+ (XFCE, KDE, GNOME) and Parrot OS (MATE, KDE, XFCE).
+ .
+ All desktop and shell modifications are strictly opt-in via
+ 'zoth-flavor enable' and cleanly reversible via 'zoth-flavor disable'
+ without altering upstream distribution defaults.
+
