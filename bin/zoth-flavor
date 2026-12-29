@@ -127,6 +127,8 @@ def detect_distro() -> dict[str, str]:
 
 def detect_desktop() -> str:
     env_de = (os.environ.get("XDG_CURRENT_DESKTOP") or os.environ.get("DESKTOP_SESSION") or "").lower()
+    if env_de in ("generic", "none", "headless", "tty"):
+        return "generic"
     if "xfce" in env_de:
         return "xfce"
     if "mate" in env_de:
